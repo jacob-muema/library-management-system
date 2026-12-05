@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { ReadingListContext } from '../context/ReadingListContext.jsx';
 import { getApiBaseUrl, getBookCoverStyle } from '../utils/bookVisuals.js';
 
 function BookDetailSkeleton() {
@@ -24,6 +25,7 @@ function BookDetailSkeleton() {
 
 export default function BookDetail() {
   const { id } = useParams();
+  const readingList = useContext(ReadingListContext);
   const [book, setBook] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -160,6 +162,28 @@ export default function BookDetail() {
                 <dd>{book.genre?.name || 'Uncategorized'}</dd>
               </div>
             </dl>
+
+            <div className="detail-actions">
+              {readingList && (
+                <button
+                  type="button"
+                  className={`btn ${readingList.isInReadingList(book.id) ? 'btn-secondary' : 'btn-primary'}`}
+                  onClick={() =>
+                    readingList.isInReadingList(book.id)
+                      ? readingList.removeBook(book.id)
+                      : readingList.addBook(book)
+                  }
+                  aria-pressed={readingList.isInReadingList(book.id)}
+                >
+                  {readingList.isInReadingList(book.id)
+                    ? 'Remove from Reading List'
+                    : 'Add to Reading List'}
+                </button>
+              )}
+              <Link to="/bookings" className="btn btn-secondary">
+                Book a study space
+              </Link>
+            </div>
           </div>
         </article>
       )}

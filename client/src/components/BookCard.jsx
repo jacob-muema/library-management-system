@@ -1,12 +1,25 @@
+import { useContext } from 'react';
 import { Link } from 'react-router-dom';
+import { ReadingListContext } from '../context/ReadingListContext.jsx';
 import { getBookCoverStyle } from '../utils/bookVisuals.js';
 
 export default function BookCard({ book }) {
+  const readingList = useContext(ReadingListContext);
   const { monogram, ...coverVars } = getBookCoverStyle(book);
   const genreName = book.genre?.name || 'Uncategorized';
   const copyCount = book.totalCopies ?? 1;
   const copyLabel = copyCount === 1 ? '1 copy' : `${copyCount} copies`;
   const isAvailable = book.available !== false;
+  const inList = readingList ? readingList.isInReadingList(book.id) : false;
+
+  const handleToggleReadingList = () => {
+    if (!readingList) return;
+    if (inList) {
+      readingList.removeBook(book.id);
+    } else {
+      readingList.addBook(book);
+    }
+  };
 
   return (
     <li className="book-grid__item">
@@ -31,7 +44,7 @@ export default function BookCard({ book }) {
           </h2>
           <p className="book-card__author">by {book.author}</p>
 
-          <div className="book-card__footer">
+          <div className="book-card__meta-row">
             <span
               className={`availability-badge${isAvailable ? '' : ' availability-badge--unavailable'}`}
             >
@@ -40,6 +53,19 @@ export default function BookCard({ book }) {
                 {isAvailable ? 'Available' : 'Checked out'} ({copyLabel})
               </span>
             </span>
+          </div>
+
+          <div className="book-card__footer">
+            {readingList && (
+              <button
+                type="button"
+                className={`btn btn-sm ${inList ? 'btn-secondary' : 'btn-primary'}`}
+                onClick={handleToggleReadingList}
+                aria-pressed={inList}
+              >
+                {inList ? 'Remove from list' : 'Add to list'}
+              </button>
+            )}
 
             <Link
               className="book-card__cta"
