@@ -200,6 +200,47 @@ async function main() {
   });
 
   console.log('✅ Users seeded.');
+
+  // ------------------------------------------------------------------
+  // Study Spaces
+  // ------------------------------------------------------------------
+  const spaces = [
+    {
+      name: 'Quiet Study Room A',
+      capacity: 2,
+      description: 'Sound-insulated quiet room for individual or paired study.',
+    },
+    {
+      name: 'Collaborative Pod 1',
+      capacity: 4,
+      description: 'Group pod equipped with whiteboard and HDMI display.',
+    },
+    {
+      name: 'Collaborative Pod 2',
+      capacity: 6,
+      description: 'Large group table with power outlets and monitor.',
+    },
+    {
+      name: 'Media & Research Lab',
+      capacity: 8,
+      description: 'Workstations and archival media equipment.',
+    },
+    {
+      name: 'Reading Alcove B',
+      capacity: 2,
+      description: 'Daylit reading nook near the Fiction shelves.',
+    },
+  ];
+
+  for (const space of spaces) {
+    await prisma.space.upsert({
+      where: { name: space.name },
+      update: {},
+      create: space,
+    });
+  }
+
+  console.log(`✅ ${spaces.length} Spaces seeded.`);
 }
 
 main()

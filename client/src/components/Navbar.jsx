@@ -54,6 +54,17 @@ export default function Navbar() {
             Book a Space
           </NavLink>
 
+          {auth?.user?.role === 'LIBRARIAN' && (
+            <NavLink
+              to="/admin"
+              className={({ isActive }) =>
+                `site-nav__link${isActive ? ' site-nav__link--active' : ''}`
+              }
+            >
+              Admin
+            </NavLink>
+          )}
+
           <NavLink
             to="/reading-list"
             className={({ isActive }) =>

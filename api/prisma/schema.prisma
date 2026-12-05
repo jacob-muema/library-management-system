@@ -19,6 +19,19 @@ enum Role {
   LIBRARIAN
 }
 
+enum BorrowStatus {
+  PENDING
+  APPROVED
+  BORROWED
+  RETURNED
+  REJECTED
+}
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+}
+
 // ---------------------------------------------------------------------------
 // Models
 // ---------------------------------------------------------------------------
@@ -32,7 +45,9 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  reviews Review[]
+  reviews        Review[]
+  borrowRequests BorrowRequest[]
+  bookings       Booking[]
 }
 
 model Genre {
@@ -58,7 +73,52 @@ model Book {
   genreId Int
   genre   Genre @relation(fields: [genreId], references: [id])
 
-  reviews Review[]
+  reviews        Review[]
+  borrowRequests BorrowRequest[]
+}
+
+model BorrowRequest {
+  id          Int          @id @default(autoincrement())
+  status      BorrowStatus @default(PENDING)
+  requestedAt DateTime     @default(now())
+  dueDate     DateTime
+  returnedAt  DateTime?
+  fineAmount  Float        @default(0)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  bookId Int
+  book   Book @relation(fields: [bookId], references: [id])
+}
+
+model Space {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  capacity    Int      @default(4)
+  description String?
+  createdAt   DateTime @default(now())
+
+  bookings Booking[]
+}
+
+model Booking {
+  id        Int           @id @default(autoincrement())
+  date      DateTime
+  startTime DateTime
+  endTime   DateTime
+  notes     String?
+  status    BookingStatus @default(CONFIRMED)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  userId Int
+  user   User @relation(fields: [userId], references: [id])
+
+  spaceId Int
+  space   Space @relation(fields: [spaceId], references: [id])
 }
 
 /// Stretch goal: Review model linking a User to a Book with a rating

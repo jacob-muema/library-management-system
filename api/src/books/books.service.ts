@@ -49,13 +49,13 @@ export class BooksService {
     let page: number | undefined;
     let limit: number | undefined;
 
-    if (queryOrGenreId !== undefined && typeof queryOrGenreId === 'object') {
+    if (typeof queryOrGenreId === 'object' && queryOrGenreId !== null) {
       genreId = queryOrGenreId.genreId;
       search = queryOrGenreId.search;
       page = queryOrGenreId.page;
       limit = queryOrGenreId.limit;
     } else {
-      genreId = queryOrGenreId;
+      genreId = typeof queryOrGenreId === 'number' ? queryOrGenreId : undefined;
       search = searchParam;
       page = pageParam;
       limit = limitParam;

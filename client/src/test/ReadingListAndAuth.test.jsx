@@ -182,6 +182,40 @@ describe('ReadingListContext, Auth, ProtectedRoute, Navbar, and SpaceBookingPage
       JSON.stringify({ id: 42, email: 'patron@library.dev', name: 'Bob Patron' }),
     );
 
+    const fetchMock = vi.fn(async (url, options) => {
+      const href = String(url);
+      if (href.endsWith('/bookings/spaces')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { id: 1, name: 'Quiet Study Room A', capacity: 2 },
+            { id: 2, name: 'Collaborative Pod 1', capacity: 4 },
+          ],
+        };
+      }
+      if (href.endsWith('/bookings/my')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      if (href.endsWith('/bookings') && options?.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            id: 77,
+            spaceId: 2,
+            space: { id: 2, name: 'Collaborative Pod 1' },
+            date: '2026-12-10T00:00:00.000Z',
+            startTime: '2026-12-10T14:00:00.000Z',
+            endTime: '2026-12-10T16:00:00.000Z',
+            status: 'CONFIRMED',
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
     render(
       <MemoryRouter initialEntries={['/bookings']}>
         <App />
@@ -189,11 +223,15 @@ describe('ReadingListContext, Auth, ProtectedRoute, Navbar, and SpaceBookingPage
     );
 
     const spaceSelect = screen.getByLabelText(/study space/i);
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: /collaborative pod 1/i })).toBeInTheDocument();
+    });
+
     const dateInput = screen.getByLabelText(/^date$/i);
     const startInput = screen.getByLabelText(/start time/i);
     const endInput = screen.getByLabelText(/end time/i);
 
-    fireEvent.change(spaceSelect, { target: { value: 'collab-pod-1' } });
+    fireEvent.change(spaceSelect, { target: { value: '2' } });
     fireEvent.change(dateInput, { target: { value: '2026-12-10' } });
     fireEvent.change(startInput, { target: { value: '14:00' } });
     fireEvent.change(endInput, { target: { value: '13:00' } });
@@ -204,8 +242,92 @@ describe('ReadingListContext, Auth, ProtectedRoute, Navbar, and SpaceBookingPage
     fireEvent.change(endInput, { target: { value: '16:00' } });
     fireEvent.click(screen.getByRole('button', { name: /confirm reservation/i }));
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      /reserved collaborative pod 1.*2026-12-10.*14:00 to 16:00/i,
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(
+        /reserved collaborative pod 1.*2026-12-10.*14:00 to 16:00/i,
+      );
+    });
+  });
+
+  it('allows librarians to manage borrow requests and view bookings on /admin', async () => {
+    localStorage.setItem('token', 'librarian-token');
+    localStorage.setItem(
+      'user',
+      JSON.stringify({
+        id: 1,
+        email: 'librarian@library.dev',
+        name: 'Alice Librarian',
+        role: 'LIBRARIAN',
+      }),
     );
+
+    const fetchMock = vi.fn(async (url, options) => {
+      const href = String(url);
+      if (href.endsWith('/borrow-requests')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              id: 5,
+              status: 'BORROWED',
+              dueDate: '2026-12-01T00:00:00.000Z',
+              fineAmount: 0,
+              book: { id: 1, title: 'Dune' },
+              user: { id: 2, name: 'Bob Patron', email: 'patron@library.dev' },
+            },
+          ],
+        };
+      }
+      if (href.endsWith('/borrow-requests/5') && options?.method === 'PATCH') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            id: 5,
+            status: 'RETURNED',
+            dueDate: '2026-12-01T00:00:00.000Z',
+            fineAmount: 6,
+            book: { id: 1, title: 'Dune' },
+            user: { id: 2, name: 'Bob Patron', email: 'patron@library.dev' },
+          }),
+        };
+      }
+      if (href.endsWith('/bookings')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              id: 12,
+              status: 'CONFIRMED',
+              startTime: '2026-12-10T14:00:00.000Z',
+              endTime: '2026-12-10T16:00:00.000Z',
+              space: { id: 1, name: 'Quiet Study Room A' },
+              user: { id: 2, name: 'Bob Patron', email: 'patron@library.dev' },
+            },
+          ],
+        };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Dune')).toBeInTheDocument();
+      expect(screen.getByText('Quiet Study Room A')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /mark returned/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/marked returned.*\$6\.00/i);
+    });
   });
 });

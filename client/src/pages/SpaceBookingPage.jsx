@@ -1,61 +1,99 @@
-import { useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext.jsx';
 import { ReadingListContext } from '../context/ReadingListContext.jsx';
+import { getApiBaseUrl } from '../utils/bookVisuals.js';
 
-const STUDY_SPACES = [
-  { id: 'quiet-study-a', name: 'Quiet Study Room A (Capacity: 1–2)' },
-  { id: 'collab-pod-1', name: 'Collaborative Pod 1 (Capacity: 4)' },
-  { id: 'collab-pod-2', name: 'Collaborative Pod 2 (Capacity: 6)' },
-  { id: 'media-lab', name: 'Media & Research Lab (Capacity: 8)' },
-  { id: 'reading-alcove-b', name: 'Reading Alcove B (Capacity: 2)' },
+const FALLBACK_SPACES = [
+  { id: 1, name: 'Quiet Study Room A', capacity: 2 },
+  { id: 2, name: 'Collaborative Pod 1', capacity: 4 },
+  { id: 3, name: 'Collaborative Pod 2', capacity: 6 },
+  { id: 4, name: 'Media & Research Lab', capacity: 8 },
+  { id: 5, name: 'Reading Alcove B', capacity: 2 },
 ];
 
-const BOOKINGS_STORAGE_KEY = 'spaceBookings';
-
-function readStoredBookings() {
-  try {
-    const raw = localStorage.getItem(BOOKINGS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+function formatTimeRange(booking) {
+  if (!booking.startTime || !booking.endTime) return '';
+  const start = new Date(booking.startTime);
+  const end = new Date(booking.endTime);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return `${booking.date ?? ''} · ${booking.startTime} – ${booking.endTime}`;
   }
+  const dateStr = start.toISOString().slice(0, 10);
+  const startStr = start.toISOString().slice(11, 16);
+  const endStr = end.toISOString().slice(11, 16);
+  return `${dateStr} · ${startStr} – ${endStr}`;
 }
 
 export default function SpaceBookingPage() {
   const auth = useContext(AuthContext);
   const readingList = useContext(ReadingListContext);
+  const token =
+    auth?.token ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('access_token');
 
-  const [space, setSpace] = useState(STUDY_SPACES[0].id);
+  const [spaces, setSpaces] = useState(FALLBACK_SPACES);
+  const [spaceId, setSpaceId] = useState(String(FALLBACK_SPACES[0].id));
   const [date, setDate] = useState('');
   const [startTime, setStartTime] = useState('');
   const [endTime, setEndTime] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const [bookings, setBookings] = useState(() => readStoredBookings());
+  const [submitting, setSubmitting] = useState(false);
+  const [bookings, setBookings] = useState([]);
   const [borrowConfirmation, setBorrowConfirmation] = useState('');
+  const [borrowError, setBorrowError] = useState('');
+  const [borrowing, setBorrowing] = useState(false);
 
   useEffect(() => {
     document.title = 'Book a Space | Public Library';
   }, []);
 
-  useEffect(() => {
+  const loadData = useCallback(async () => {
     try {
-      localStorage.setItem(BOOKINGS_STORAGE_KEY, JSON.stringify(bookings));
+      const spacesRes = await fetch(`${getApiBaseUrl()}/bookings/spaces`);
+      if (spacesRes.ok) {
+        const spacesData = await spacesRes.json();
+        if (Array.isArray(spacesData) && spacesData.length > 0) {
+          setSpaces(spacesData);
+          setSpaceId((prev) =>
+            spacesData.some((s) => String(s.id) === prev) ? prev : String(spacesData[0].id),
+          );
+        }
+      }
     } catch {
-      // Ignore storage quota errors gracefully
+      // Keep fallback spaces if backend is unreachable
     }
-  }, [bookings]);
 
-  const handleSubmit = (event) => {
+    if (token) {
+      try {
+        const myRes = await fetch(`${getApiBaseUrl()}/bookings/my`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (myRes.ok) {
+          const myData = await myRes.json();
+          if (Array.isArray(myData)) {
+            setBookings(myData);
+          }
+        }
+      } catch {
+        // Ignore initial fetch errors
+      }
+    }
+  }, [token]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
     setConfirmation('');
 
-    if (!space || !date || !startTime || !endTime) {
+    if (!spaceId || !date || !startTime || !endTime) {
       setError('Please select a space, date, start time, and end time.');
       return;
     }
@@ -65,39 +103,102 @@ export default function SpaceBookingPage() {
       return;
     }
 
-    const selectedSpace = STUDY_SPACES.find((item) => item.id === space);
-    const newBooking = {
-      id: `${Date.now()}`,
-      spaceId: space,
-      spaceName: selectedSpace?.name || space,
-      date,
-      startTime,
-      endTime,
-      notes: notes.trim(),
-      patronEmail: auth?.user?.email || 'patron',
-    };
+    setSubmitting(true);
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/bookings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          spaceId: Number(spaceId),
+          date,
+          startTime,
+          endTime,
+          notes: notes.trim() || undefined,
+        }),
+      });
 
-    setBookings((prev) => [newBooking, ...prev]);
-    setConfirmation(
-      `Reserved ${newBooking.spaceName} on ${newBooking.date} from ${newBooking.startTime} to ${newBooking.endTime}.`,
-    );
-    setDate('');
-    setStartTime('');
-    setEndTime('');
-    setNotes('');
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = Array.isArray(data.message)
+          ? data.message.join(' ')
+          : data.message || `Reservation failed (HTTP ${response.status}).`;
+        throw new Error(message);
+      }
+
+      const selectedSpace = spaces.find((item) => String(item.id) === spaceId);
+      const spaceLabel = data.space?.name || selectedSpace?.name || `Space #${spaceId}`;
+      setBookings((prev) => [data, ...prev]);
+      setConfirmation(
+        `Reserved ${spaceLabel} on ${date} from ${startTime} to ${endTime}.`,
+      );
+      setDate('');
+      setStartTime('');
+      setEndTime('');
+      setNotes('');
+    } catch (err) {
+      setError(err.message || 'Unable to complete reservation.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleCancelBooking = (bookingId) => {
-    setBookings((prev) => prev.filter((item) => item.id !== bookingId));
+  const handleCancelBooking = async (bookingId) => {
+    setError('');
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/bookings/${bookingId}/cancel`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.ok) {
+        const updated = await response.json();
+        setBookings((prev) =>
+          prev.map((item) => (item.id === bookingId ? updated : item)),
+        );
+      }
+    } catch {
+      setError('Unable to cancel booking right now.');
+    }
   };
 
-  const handleBorrowReadingList = () => {
+  const handleBorrowReadingList = async () => {
     if (!readingList || readingList.books.length === 0) return;
-    const count = readingList.books.length;
-    readingList.clearList();
-    setBorrowConfirmation(
-      `Borrow request submitted for ${count} ${count === 1 ? 'book' : 'books'}. Pickup details will be sent to ${auth?.user?.email || 'your account email'}.`,
-    );
+    setBorrowError('');
+    setBorrowConfirmation('');
+    setBorrowing(true);
+
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/borrow-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          bookIds: readingList.books.map((book) => book.id),
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = Array.isArray(data.message)
+          ? data.message.join(' ')
+          : data.message || `Borrow request failed (HTTP ${response.status}).`;
+        throw new Error(message);
+      }
+
+      const count = readingList.books.length;
+      readingList.clearList();
+      setBorrowConfirmation(
+        `Borrow request submitted for ${count} ${count === 1 ? 'book' : 'books'}.`,
+      );
+    } catch (err) {
+      setBorrowError(err.message || 'Unable to submit borrow request.');
+    } finally {
+      setBorrowing(false);
+    }
   };
 
   return (
@@ -138,13 +239,13 @@ export default function SpaceBookingPage() {
                 id="booking-space"
                 name="space"
                 className="select-input"
-                value={space}
-                onChange={(event) => setSpace(event.target.value)}
+                value={spaceId}
+                onChange={(event) => setSpaceId(event.target.value)}
                 required
               >
-                {STUDY_SPACES.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
+                {spaces.map((item) => (
+                  <option key={item.id} value={String(item.id)}>
+                    {item.name} (Capacity: {item.capacity})
                   </option>
                 ))}
               </select>
@@ -212,8 +313,8 @@ export default function SpaceBookingPage() {
               />
             </div>
 
-            <button type="submit" className="btn btn-primary">
-              Confirm reservation
+            <button type="submit" className="btn btn-primary" disabled={submitting}>
+              {submitting ? 'Reserving…' : 'Confirm reservation'}
             </button>
           </form>
         </section>
@@ -225,28 +326,32 @@ export default function SpaceBookingPage() {
             </h2>
             {bookings.length === 0 ? (
               <p className="muted-copy">
-                You have no active space reservations yet.
+                You have no space reservations yet.
               </p>
             ) : (
               <ul className="booking-list">
                 {bookings.map((item) => (
                   <li key={item.id} className="booking-list__item">
                     <div>
-                      <p className="booking-list__title">{item.spaceName}</p>
+                      <p className="booking-list__title">
+                        {item.space?.name || `Space #${item.spaceId}`}
+                      </p>
                       <p className="booking-list__meta">
-                        {item.date} · {item.startTime} – {item.endTime}
+                        {formatTimeRange(item)} · {item.status || 'CONFIRMED'}
                       </p>
                       {item.notes && (
                         <p className="booking-list__notes">{item.notes}</p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => handleCancelBooking(item.id)}
-                    >
-                      Cancel
-                    </button>
+                    {item.status !== 'CANCELLED' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleCancelBooking(item.id)}
+                      >
+                        Cancel
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -258,6 +363,13 @@ export default function SpaceBookingPage() {
               <h2 id="borrow-panel-heading" className="section-heading">
                 Borrow from Reading List ({readingList.count})
               </h2>
+
+              {borrowError && (
+                <div className="form-alert" role="alert">
+                  <span aria-hidden="true">!</span>
+                  <span>{borrowError}</span>
+                </div>
+              )}
 
               {borrowConfirmation && (
                 <div className="form-success" role="status">
@@ -282,8 +394,9 @@ export default function SpaceBookingPage() {
                       type="button"
                       className="btn btn-primary"
                       onClick={handleBorrowReadingList}
+                      disabled={borrowing}
                     >
-                      Submit borrow request
+                      {borrowing ? 'Submitting…' : 'Submit borrow request'}
                     </button>
                     <Link to="/reading-list" className="btn btn-secondary">
                       Review list

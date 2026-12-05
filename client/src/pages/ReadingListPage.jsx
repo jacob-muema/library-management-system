@@ -1,34 +1,92 @@
-import { useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext.jsx';
 import { useReadingList } from '../context/ReadingListContext.jsx';
+import { getApiBaseUrl } from '../utils/bookVisuals.js';
 
 export default function ReadingListPage() {
   const { books, count, removeBook, clearList } = useReadingList();
   const auth = useContext(AuthContext);
   const navigate = useNavigate();
-  const [borrowStatus, setBorrowStatus] = useState('');
 
-  const isAuthenticated = Boolean(
-    auth?.isAuthenticated ||
-      localStorage.getItem('token') ||
-      localStorage.getItem('access_token'),
-  );
+  const [borrowStatus, setBorrowStatus] = useState('');
+  const [borrowError, setBorrowError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [myRequests, setMyRequests] = useState([]);
+
+  const token =
+    auth?.token ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('access_token');
+  const isAuthenticated = Boolean(token);
 
   useEffect(() => {
     document.title = 'Reading List | Public Library';
   }, []);
 
-  const handleBorrowRequest = () => {
+  const loadMyRequests = useCallback(async () => {
+    if (!token) return;
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/borrow-requests/my`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setMyRequests(data);
+        }
+      }
+    } catch {
+      // Ignore fetch errors
+    }
+  }, [token]);
+
+  useEffect(() => {
+    loadMyRequests();
+  }, [loadMyRequests]);
+
+  const handleBorrowRequest = async () => {
     if (!isAuthenticated) {
       navigate('/login', { state: { from: { pathname: '/reading-list' } } });
       return;
     }
-    const requestedCount = books.length;
-    clearList();
-    setBorrowStatus(
-      `Borrow request submitted for ${requestedCount} ${requestedCount === 1 ? 'book' : 'books'}.`,
-    );
+    if (books.length === 0) return;
+
+    setBorrowError('');
+    setBorrowStatus('');
+    setSubmitting(true);
+
+    try {
+      const response = await fetch(`${getApiBaseUrl()}/borrow-requests`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          bookIds: books.map((book) => book.id),
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = Array.isArray(data.message)
+          ? data.message.join(' ')
+          : data.message || `Borrow request failed (HTTP ${response.status}).`;
+        throw new Error(message);
+      }
+
+      const requestedCount = books.length;
+      clearList();
+      setBorrowStatus(
+        `Borrow request submitted for ${requestedCount} ${requestedCount === 1 ? 'book' : 'books'}.`,
+      );
+      loadMyRequests();
+    } catch (err) {
+      setBorrowError(err.message || 'Unable to submit borrow request.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -39,6 +97,13 @@ export default function ReadingListPage() {
           Save books you want to read next or submit a borrow request once signed in.
         </p>
       </div>
+
+      {borrowError && (
+        <div className="form-alert" role="alert" style={{ marginBlockEnd: '1.25rem' }}>
+          <span aria-hidden="true">!</span>
+          <span>{borrowError}</span>
+        </div>
+      )}
 
       {borrowStatus && (
         <div className="form-success" role="status" style={{ marginBlockEnd: '1.25rem' }}>
@@ -68,8 +133,13 @@ export default function ReadingListPage() {
                 type="button"
                 className="btn btn-primary"
                 onClick={handleBorrowRequest}
+                disabled={submitting}
               >
-                {isAuthenticated ? 'Submit borrow request' : 'Log in to borrow'}
+                {submitting
+                  ? 'Submitting…'
+                  : isAuthenticated
+                    ? 'Submit borrow request'
+                    : 'Log in to borrow'}
               </button>
               <button
                 type="button"
@@ -108,6 +178,32 @@ export default function ReadingListPage() {
             ))}
           </ul>
         </div>
+      )}
+
+      {isAuthenticated && myRequests.length > 0 && (
+        <section className="auth-card" aria-labelledby="my-requests-heading" style={{ marginBlockStart: '1.75rem' }}>
+          <h2 id="my-requests-heading" className="section-heading">
+            Your Borrow Requests ({myRequests.length})
+          </h2>
+          <ul className="booking-list">
+            {myRequests.map((reqItem) => (
+              <li key={reqItem.id} className="booking-list__item">
+                <div>
+                  <p className="booking-list__title">
+                    {reqItem.book?.title || `Book #${reqItem.bookId}`}
+                  </p>
+                  <p className="booking-list__meta">
+                    Due: {String(reqItem.dueDate).slice(0, 10)}
+                    {reqItem.fineAmount > 0
+                      ? ` · Fine: $${Number(reqItem.fineAmount).toFixed(2)}`
+                      : ''}
+                  </p>
+                </div>
+                <span className="availability-badge">{reqItem.status}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );
